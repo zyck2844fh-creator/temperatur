@@ -158,6 +158,8 @@ def run():
         hist["names"][s["id"]] = s["name"]
         if s["online"]:
             point[s["id"]] = s["temp"]
+            if isinstance(s["hum"], (int, float)):
+                point[s["id"] + ":h"] = s["hum"]
     hist["points"].append(point)
     cutoff = time.time() - HISTORY_DAYS * 86400
     hist["points"] = [p for p in hist["points"]

@@ -65,6 +65,7 @@
   .panel { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 18px 12px; }
   .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
   .panel-head h2 { font-size: 17px; margin: 0; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; }
   .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
   .seg button { font: inherit; font-size: 14px; border: 0; background: transparent; color: var(--text-secondary); padding: 5px 12px; cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
@@ -98,10 +99,16 @@
 
   <section class="panel">
     <div class="panel-head">
-      <h2>Temperatur over tid</h2>
-      <div class="seg" role="group" aria-label="Tidsrom">
+      <h2 id="chartTitle">Temperatur over tid</h2>
+      <div class="controls">
+      <div class="seg" id="metricSeg" role="group" aria-label="Måleverdi">
+        <button data-m="temp" aria-pressed="true">Temperatur</button>
+        <button data-m="hum" aria-pressed="false">Fuktighet</button>
+      </div>
+      <div class="seg" id="rangeSeg" role="group" aria-label="Tidsrom">
         <button data-h="24" aria-pressed="true">24 timer</button>
         <button data-h="168" aria-pressed="false">7 dager</button>
+      </div>
       </div>
     </div>
     <div class="legend" id="legend"></div>
@@ -126,7 +133,7 @@ const tFmt = new Intl.DateTimeFormat("nb-NO", { weekday: "short", hour: "2-digit
 const hFmt = new Intl.DateTimeFormat("nb-NO", { hour: "2-digit", minute: "2-digit" });
 const dFmt = new Intl.DateTimeFormat("nb-NO", { weekday: "short", day: "numeric" });
 
-let latest = null, history = null, hours = 24, colorOf = {};
+let latest = null, history = null, hours = 24, metric = "temp", colorOf = {};
 
 const ICON_WARN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 1.5 15 14H1L8 1.5Zm-.75 4.5v4h1.5V6h-1.5Zm0 5v1.5h1.5V11h-1.5Z"/></svg>';
 
@@ -170,12 +177,25 @@ function renderChart() {
     `<span><span class="swatch" style="background:var(${colorOf[s.id]})"></span>${esc(s.name)}</span>`).join("") : "";
 
   const since = Date.now() - hours * 3600e3;
-  const pts = (history?.points || []).map(p => ({ ...p, ts: +new Date(p.t) })).filter(p => p.ts >= since);
+  const isTemp = metric === "temp";
+  const unit = isTemp ? "°C" : "%";
+  const fmtV = v => (v == null ? "–" : isTemp ? fmt(v) : String(Math.round(v)));
+  document.getElementById("chartTitle").textContent = isTemp ? "Temperatur over tid" : "Luftfuktighet over tid";
+  // velg temperatur (p[id]) eller fuktighet (p[id + ":h"]) for hvert målepunkt
+  const pts = (history?.points || [])
+    .map(p => {
+      const o = { t: p.t, ts: +new Date(p.t) };
+      for (const id of ids) o[id] = isTemp ? p[id] : p[id + ":h"];
+      return o;
+    })
+    .filter(p => p.ts >= since && ids.some(id => typeof p[id] === "number"));
+  document.getElementById("empty")?.remove();
   if (pts.length < 2) {
     svg.innerHTML = "";
     svg.style.height = "0";
     document.getElementById("wrap").insertAdjacentHTML("beforeend",
-      '<div class="empty" id="empty">Grafen fylles ut etter hvert som målingene kommer inn.</div>');
+      `<div class="empty" id="empty">${isTemp ? "Grafen fylles ut etter hvert som målingene kommer inn."
+        : "Fuktighetsgrafen fylles ut etter hvert som nye målinger kommer inn – historikk for fuktighet lagres fra nå av."}</div>`);
     document.getElementById("table").innerHTML = "";
     return;
   }
@@ -187,16 +207,19 @@ function renderChart() {
   const m = { l: 40, r: narrow ? 14 : 110, t: 12, b: 28 };
   const x0 = pts[0].ts, x1 = pts[pts.length - 1].ts;
   const vals = pts.flatMap(p => ids.map(id => p[id]).filter(v => typeof v === "number"));
-  let lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1);
-  const step = (hi - lo) > 20 ? 5 : (hi - lo) > 8 ? 2 : 1;
+  const pad = isTemp ? 1 : 3;
+  let lo = Math.floor(Math.min(...vals) - pad), hi = Math.ceil(Math.max(...vals) + pad);
+  const span = hi - lo;
+  const step = isTemp ? (span > 20 ? 5 : span > 8 ? 2 : 1) : (span > 50 ? 20 : span > 20 ? 10 : 5);
   lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  if (!isTemp) { lo = Math.max(0, lo); hi = Math.min(100, hi); }
   const X = t => m.l + (t - x0) / (x1 - x0 || 1) * (W - m.l - m.r);
   const Y = v => m.t + (hi - v) / (hi - lo) * (H - m.t - m.b);
 
   let g = "";
   for (let v = lo; v <= hi; v += step) {
-    g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css(v === 0 ? "--axis" : "--grid")}" stroke-width="1"/>`;
-    g += `<text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="${css("--text-secondary")}">${v}°</text>`;
+    g += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css(isTemp && v === 0 ? "--axis" : "--grid")}" stroke-width="1"/>`;
+    g += `<text x="${m.l - 8}" y="${Y(v) + 4}" text-anchor="end" font-size="12" fill="${css("--text-secondary")}">${v}${isTemp ? "°" : " %"}</text>`;
   }
   const tickEvery = hours <= 24 ? (narrow ? 6 : 4) * 3600e3 : (narrow ? 48 : 24) * 3600e3;
   const first = Math.ceil(x0 / tickEvery) * tickEvery;
@@ -259,7 +282,7 @@ function renderChart() {
     dots.innerHTML = ids.filter(id => typeof best[id] === "number").map(id =>
       `<circle cx="${bx}" cy="${Y(best[id])}" r="4" fill="${css(colorOf[id])}" stroke="${css("--surface-1")}" stroke-width="2"/>`).join("");
     tip.innerHTML = `<div class="t">${tFmt.format(new Date(best.ts))}</div>` + ids.map(id =>
-      `<div class="row"><span class="swatch" style="background:var(${colorOf[id]})"></span>${esc(nameOf[id] || "")}<b>${fmt(best[id])} °C</b></div>`).join("");
+      `<div class="row"><span class="swatch" style="background:var(${colorOf[id]})"></span>${esc(nameOf[id] || "")}<b>${fmtV(best[id])} ${unit}</b></div>`).join("");
     tip.style.display = "block";
     const tw = tip.offsetWidth;
     let left = bx + 12; if (left + tw > r.width) left = bx - tw - 12;
@@ -272,7 +295,7 @@ function renderChart() {
   // tabell
   const rows = pts.slice(-48).reverse();
   document.getElementById("table").innerHTML = `<table><thead><tr><th>Tid</th>${ids.map(id => `<th>${esc(nameOf[id])}</th>`).join("")}</tr></thead><tbody>` +
-    rows.map(p => `<tr><td>${tFmt.format(new Date(p.ts))}</td>${ids.map(id => `<td>${fmt(p[id])}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
+    rows.map(p => `<tr><td>${tFmt.format(new Date(p.ts))}</td>${ids.map(id => `<td>${fmtV(p[id])}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
 }
 
 async function load() {
@@ -294,9 +317,14 @@ async function load() {
   }
 }
 
-document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
+document.querySelectorAll("#metricSeg button").forEach(b => b.addEventListener("click", () => {
+  metric = b.dataset.m;
+  document.querySelectorAll("#metricSeg button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  if (latest) renderChart();
+}));
+document.querySelectorAll("#rangeSeg button").forEach(b => b.addEventListener("click", () => {
   hours = +b.dataset.h;
-  document.querySelectorAll(".seg button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  document.querySelectorAll("#rangeSeg button").forEach(x => x.setAttribute("aria-pressed", x === b));
   if (latest) renderChart();
 }));
 window.addEventListener("resize", () => latest && renderChart());
