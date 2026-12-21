@@ -1,0 +1,12 @@
+{
+  "user_code": "Cas29JS",
+  "terminal_id": "1797867079514UzuVkO",
+  "endpoint": "https://apigw.tuyaeu.com",
+  "token": {
+    "t": 1797867079553,
+    "uid": "eu1674842567904s29JS",
+    "expire_time": 7200,
+    "access_token": "430dbf6cfa34482064c5a2305c084ade",
+    "refresh_token": "c87e27df5b12be197fb637a80d21fef2"
+  }
+}
